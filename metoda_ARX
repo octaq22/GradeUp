@@ -1,0 +1,120 @@
+clc
+close all
+
+% Incarcam datele de identificare si validare.
+date = load('C:\Users\doctavian\Downloads\arxdata_3.mat', 'id', 'val');
+
+intrare_id = date.id.InputData(:);
+iesire_id = date.id.OutputData(:);
+intrare_val = date.val.InputData(:);
+iesire_val = date.val.OutputData(:);
+perioada_esantionare = date.id.Ts;
+
+% Poti modifica ordinele dupa ce inspectezi graficele.
+ordin_iesire = 2;       % na
+ordin_intrare = 2;      % nb
+decalaj_intrare = 1;    % nk: sistemul nu are timp mort
+
+figure
+subplot(2,2,1)
+plot((0:length(intrare_id)-1)'*perioada_esantionare, intrare_id)
+grid on
+ylabel('Intrare identificare')
+
+subplot(2,2,2)
+plot((0:length(iesire_id)-1)'*perioada_esantionare, iesire_id)
+grid on
+ylabel('Iesire identificare')
+
+subplot(2,2,3)
+plot((0:length(intrare_val)-1)'*perioada_esantionare, intrare_val)
+grid on
+xlabel('Timp [s]')
+ylabel('Intrare validare')
+
+subplot(2,2,4)
+plot((0:length(iesire_val)-1)'*perioada_esantionare, iesire_val)
+grid on
+xlabel('Timp [s]')
+ylabel('Iesire validare')
+
+% Construim regresorii pentru y(k) = phi(k)*theta.
+prima_esantionare_utila = max(ordin_iesire, ...
+    decalaj_intrare + ordin_intrare - 1) + 1;
+numar_esantioane_id = length(iesire_id);
+numar_regresori = ordin_iesire + ordin_intrare;
+numar_ecuatii = numar_esantioane_id - prima_esantionare_utila + 1;
+
+if numar_ecuatii <= numar_regresori
+    error('Sunt prea putine date pentru ordinele alese.')
+end
+
+matrice_regresori = zeros(numar_ecuatii, numar_regresori);
+iesiri_masurate_id = zeros(numar_ecuatii, 1);
+
+for rand = 1:numar_ecuatii
+    k = prima_esantionare_utila + rand - 1;
+
+    for j = 1:ordin_iesire
+        matrice_regresori(rand,j) = -iesire_id(k-j);
+    end
+
+    for j = 1:ordin_intrare
+        indice_intrare = k - decalaj_intrare - j + 1;
+        matrice_regresori(rand,ordin_iesire+j) = intrare_id(indice_intrare);
+    end
+
+    iesiri_masurate_id(rand) = iesire_id(k);
+end
+
+% Estimam parametrii prin cele mai mici patrate.
+parametri_arx = matrice_regresori \ iesiri_masurate_id;
+coeficienti_iesire = parametri_arx(1:ordin_iesire);
+coeficienti_intrare = parametri_arx(ordin_iesire+1:end);
+
+iesire_estimata_id = matrice_regresori * parametri_arx;
+eroare_medie_patratica_id = mean(...
+    (iesiri_masurate_id - iesire_estimata_id).^2);
+
+% Simulam validarea recursiv, folosind iesirile simulate anterioare.
+numar_esantioane_val = length(iesire_val);
+iesire_simulata_val = zeros(numar_esantioane_val, 1);
+
+for k = 1:numar_esantioane_val
+    valoare_iesire = 0;
+
+    for j = 1:ordin_iesire
+        indice_iesire = k - j;
+        if indice_iesire >= 1
+            valoare_iesire = valoare_iesire - ...
+                coeficienti_iesire(j) * iesire_simulata_val(indice_iesire);
+        end
+    end
+
+    for j = 1:ordin_intrare
+        indice_intrare = k - decalaj_intrare - j + 1;
+        if indice_intrare >= 1
+            valoare_iesire = valoare_iesire + ...
+                coeficienti_intrare(j) * intrare_val(indice_intrare);
+        end
+    end
+
+    iesire_simulata_val(k) = valoare_iesire;
+end
+
+eroare_medie_patratica_val = mean((iesire_val - iesire_simulata_val).^2);
+
+disp('Parametrii ARX:')
+disp(parametri_arx)
+disp(['Eroare medie patrata identificare: ', ...
+    num2str(eroare_medie_patratica_id)])
+disp(['Eroare medie patrata validare: ', ...
+    num2str(eroare_medie_patratica_val)])
+
+figure
+plot((0:numar_esantioane_val-1)'*perioada_esantionare, iesire_val, '.')
+hold on
+plot((0:numar_esantioane_val-1)'*perioada_esantionare, iesire_simulata_val)
+grid on
+xlabel('Timp [s]')
+ylabel('Iesire masurata (puncte), simulata (linie)')
